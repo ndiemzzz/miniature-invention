@@ -13,6 +13,7 @@ const GAMES = {
   meo:    { name: 'Mèo đuổi chuột',     min: 2, max: 16 },
   bitmat: { name: 'Bịt mắt bắt dê',     min: 2, max: 12 },
   oaq:    { name: 'Ô ăn quan',          min: 2, max: 2 },
+  baobo:  { name: 'Nhảy bao bố',        min: 2, max: 10 },
   ott:    { name: 'Oẳn tù tì',          min: 2, max: 30 },
 };
 
@@ -39,7 +40,7 @@ function lobbyList() {
 }
 function pushLobby() {
   const list = lobbyList();
-  for (const p of players.values()) if (!p.room) send(p, 'lobby', { rooms: list, online: players.size });
+  for (const p of players.values()) if (!p.room) send(p, 'lobby', { rooms: list, online: [...players.values()].filter(x => !x.bot).length });
 }
 function pushRoom(room) {
   broadcast(room, 'room', {
@@ -59,6 +60,10 @@ function balanceTeam(room) {
 }
 function join(p, room) {
   leave(p);
+  if (!p.bot && room.ids.length >= GAMES[room.game].max && (!room.state || room.state.over)) { // nhường chỗ cho người
+    const b = members(room).find(x => x.bot);
+    if (b) { leave(b); players.delete(b.id); }
+  }
   p.team = balanceTeam(room);
   p.wins = 0;
   p.room = room.code;
@@ -73,8 +78,9 @@ function leave(p) {
   p.room = null;
   if (!room) return;
   room.ids = room.ids.filter(i => i !== p.id);
-  if (!room.ids.length) { rooms.delete(room.code); return pushLobby(); }
-  if (room.host === p.id) room.host = room.ids[0];
+  const human = room.ids.find(i => !players.get(i)?.bot);
+  if (!human) { room.ids.forEach(i => players.delete(i)); rooms.delete(room.code); return pushLobby(); }
+  if (room.host === p.id) room.host = human;
   if (room.state && !room.state.over) ENGINE[room.game].drop(room, p.id);
   pushRoom(room);
   pushLobby();
@@ -370,8 +376,94 @@ const ott = {
   view: (room, s, id) => ({ alive: s.alive, round: s.round, mine: s.picks[id] || null, ready: Object.keys(s.picks).length, last: s.last, secs: Math.max(0, Math.ceil((s.deadline - Date.now()) / 1000)) }),
 };
 
-const ENGINE = { keoco, cuopco, meo, bitmat, oaq, ott };
-const REALTIME = new Set(['keoco', 'cuopco', 'meo', 'bitmat']);
+// ---------- Nhảy bao bố ----------
+// Chạm đất rồi mới được nhảy tiếp; bấm khi còn trên không thì té.
+const HOP = 400, FALL = 1200;
+const baobo = {
+  start(room, ps) {
+    return { runners: ps.map(p => ({ id: p.id, name: p.name, pos: 0, land: 0, down: 0 })), go: Date.now() + 3000, end: Date.now() + 48000 };
+  },
+  action(room, s, p) {
+    const a = s.runners.find(r => r.id === p.id), now = Date.now();
+    if (!a || now < s.go || now < a.down) return;
+    if (now < a.land) { a.down = now + FALL; a.land = 0; return; }
+    a.land = now + HOP;
+    a.pos = Math.min(100, a.pos + 4);
+    if (a.pos >= 100) finish(room, `${a.name} về đích đầu tiên!`, [a.id]);
+  },
+  tick(room, s) {
+    if (Date.now() < s.end) return;
+    const best = Math.max(...s.runners.map(r => r.pos));
+    const win = best ? s.runners.filter(r => r.pos === best) : [];
+    finish(room, win.length ? `Hết giờ! ${win.map(r => r.name).join(', ')} dẫn đầu` : 'Hết giờ, không ai nhảy', win.map(r => r.id));
+  },
+  drop(room, id) {
+    const s = room.state;
+    s.runners = s.runners.filter(r => r.id !== id);
+    if (s.runners.length === 1) finish(room, `${s.runners[0].name} thắng (đối thủ rời phòng)`, [s.runners[0].id]);
+  },
+  view: (room, s) => ({ wait: Math.max(0, Math.ceil((s.go - Date.now()) / 1000)), runners: s.runners.map(r => ({ id: r.id, name: r.name, pos: r.pos, air: r.land > Date.now(), down: r.down > Date.now() })) }),
+};
+
+const ENGINE = { baobo, keoco, cuopco, meo, bitmat, oaq, ott };
+const REALTIME = new Set(['baobo', 'keoco', 'cuopco', 'meo', 'bitmat']);
+
+// ---------- Máy tự chơi ----------
+const BOT_NAMES = ['Tí', 'Tèo', 'Mận', 'Đào', 'Cuội', 'Bờm', 'Na', 'Bi', 'Gạo', 'Nếp'];
+function addBot(room) {
+  if (room.ids.length >= GAMES[room.game].max) return false;
+  const used = new Set(members(room).map(p => p.name));
+  const name = BOT_NAMES.map(n => n + ' 🤖').find(n => !used.has(n)) || `Máy ${rid(2)} 🤖`;
+  const b = { id: rid(6), bot: true, name, room: null, team: 0, wins: 0, input: { x: 0, y: 0 }, res: null, chatAt: 0, wake: 0 };
+  players.set(b.id, b);
+  join(b, room);
+  return true;
+}
+const nearest = (a, list) => list.reduce((best, o) => !best || dist(a, o) < dist(a, best) ? o : best, null);
+function flee(a, from) { // chạy xa kẻ đuổi, né tường
+  let x = a.x - from.x, y = a.y - from.y;
+  const l = Math.hypot(x, y) || 1; x /= l; y /= l;
+  if (a.x < 90) x += 1.3; if (a.x > W - 90) x -= 1.3;
+  if (a.y < 90) y += 1.3; if (a.y > H - 90) y -= 1.3;
+  return { x: a.x + x * 100, y: a.y + y * 100 };
+}
+function think(room, s, p, now) {
+  const g = room.game, act = m => handle(p, { type: 'act', ...m });
+  const wait = (min, max) => { p.wake = now + min + crypto.randomInt(max - min); };
+  if (s.actors) {
+    const a = s.actors.find(v => v.id === p.id);
+    if (!a || a.out) return;
+    let to = null;
+    if (g === 'cuopco') {
+      const c = s.actors.find(v => v.id === s.flag.by);
+      to = !c ? s.flag : c === a ? BASE[a.team] : c.team !== a.team ? c : { x: c.x + (a.team ? 70 : -70), y: c.y };
+    } else if (g === 'meo') {
+      const foes = s.actors.filter(v => v.role !== a.role && !v.out), n = nearest(a, foes);
+      if (n) to = a.role === 'meo' ? n : flee(a, n);
+    } else {
+      const bat = s.actors.find(v => v.role === 'bat');
+      if (a === bat) {
+        const seen = s.actors.filter(v => v.role === 'de' && !v.out && dist(a, v) < SIGHT);
+        to = nearest(a, seen.length ? seen : s.calls);
+        if (!to || dist(a, to) < R) { if (!a.goal || dist(a, a.goal) < R * 2) a.goal = { x: 80 + crypto.randomInt(840), y: 80 + crypto.randomInt(440) }; to = a.goal; }
+      } else if (bat && dist(a, bat) < 220) to = flee(a, bat);
+    }
+    if (!to) { p.input = { x: 0, y: 0 }; return; }
+    const dx = to.x - a.x, dy = to.y - a.y, l = Math.hypot(dx, dy) || 1;
+    const j = () => (crypto.randomInt(100) - 50) / 100; // lệch nhẹ cho giống người
+    p.input = { x: dx / l * .9 + j() * .4, y: dy / l * .9 + j() * .4 };
+    return;
+  }
+  if (now < p.wake) return;
+  if (g === 'keoco') { p.side = p.side === 'L' ? 'R' : 'L'; act({ side: p.side }); wait(120, 240); }
+  else if (g === 'baobo') { const r = s.runners.find(v => v.id === p.id); if (r && now >= s.go && now >= r.down) { act({}); wait(390, 600); } }
+  else if (g === 'ott') { if (!p.wake || p.round !== s.round) { p.round = s.round; wait(1000, 4000); } else if (!s.picks[p.id]) act({ pick: Object.keys(BEATS)[crypto.randomInt(3)] }); }
+  else if (g === 'oaq' && s.seats[s.turn]?.id === p.id) {
+    if (p.turnAt !== s.deadline) { p.turnAt = s.deadline; return wait(1500, 2500); }
+    const cells = own(s.turn).filter(c => s.board[c]);
+    act({ cell: cells[crypto.randomInt(cells.length)], dir: crypto.randomInt(2) ? 1 : -1 });
+  }
+}
 
 let beat = 0;
 setInterval(() => {
@@ -379,6 +471,8 @@ setInterval(() => {
   for (const room of rooms.values()) {
     const s = room.state;
     if (!s || s.over) continue;
+    for (const p of members(room)) if (p.bot && !s.over) think(room, s, p, Date.now());
+    if (s.over) continue;
     ENGINE[room.game].tick(room, s);
     if (!s.over && (REALTIME.has(room.game) || beat % 10 === 0)) members(room).forEach(p => sendState(room, p));
   }
@@ -393,18 +487,19 @@ function handle(p, m) {
       if (!Object.hasOwn(GAMES, m.game)) return;
       if (rooms.size >= 500) return send(p, 'error', { msg: 'Máy chủ đã đầy phòng' });
       let code; do code = rid(3).slice(0, 5).toUpperCase(); while (rooms.has(code));
-      const r = { code, name: clean(m.name, 30) || `Phòng của ${p.name}`, game: m.game, private: !!m.private, host: p.id, ids: [], chat: [], state: null };
+      const r = { code, name: clean(m.name, 30) || `Phòng của ${p.name}`, game: m.game, private: !!m.private, host: p.id, ids: [], banned: new Set(), chat: [], state: null };
       rooms.set(code, r);
       return join(p, r);
     }
     case 'join': {
       const r = rooms.get(clean(m.code, 8).toUpperCase());
       if (!r) return send(p, 'error', { msg: 'Không tìm thấy phòng' });
+      if (r.banned.has(p.id)) return send(p, 'error', { msg: 'Bạn đã bị mời ra khỏi phòng này' });
       if (r.ids.length >= 40) return send(p, 'error', { msg: 'Phòng đã đầy' });
       return r.code === p.room ? undefined : join(p, r);
     }
     case 'quick': { // ghép vào phòng công khai còn chỗ, không có thì tạo mới
-      const r = [...rooms.values()].find(r => !r.private && r.game === m.game && r.ids.length < GAMES[r.game].max && (!r.state || r.state.over));
+      const r = [...rooms.values()].find(r => !r.private && !r.banned.has(p.id) && r.game === m.game && r.ids.length < GAMES[r.game].max && (!r.state || r.state.over));
       return r ? join(p, r) : handle(p, { type: 'create', game: m.game });
     }
     case 'leave': leave(p); return send(p, 'left', {}), pushLobby();
@@ -423,6 +518,19 @@ function handle(p, m) {
       room.chat = room.chat.slice(-30);
       return broadcast(room, 'chat', { name: p.name, text });
     }
+    case 'kick': {
+      const t = players.get(m.target);
+      if (room.host !== p.id || !t || t === p || t.room !== room.code) return;
+      room.banned.add(t.id);
+      leave(t);
+      if (t.bot) return players.delete(t.id);
+      send(t, 'left', {});
+      send(t, 'error', { msg: 'Chủ phòng đã mời bạn ra' });
+      return pushLobby();
+    }
+    case 'addbot':
+      if (room.host === p.id && !playing && !addBot(room)) send(p, 'error', { msg: 'Phòng đủ người rồi' });
+      return;
     case 'team':
       if (!playing) { p.team = p.team ? 0 : 1; pushRoom(room); }
       return;
