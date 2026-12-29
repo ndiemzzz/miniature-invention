@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Sân Đình</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,sans-serif;background:#f6efe0;color:#35251a}
+header{background:#8c2f1b;color:#ffe9b8;padding:12px 16px;display:flex;justify-content:space-between;align-items:center}
+header b{font-size:20px}
+main{max-width:1100px;margin:auto;padding:12px}
+.card{background:#fffaf0;border:1px solid #e3d2ae;border-radius:12px;padding:14px;margin-bottom:12px}
+button,input,select{font:inherit;padding:9px 14px;border-radius:8px;border:1px solid #c9ae7c;background:#fff;color:inherit}
+button{cursor:pointer;touch-action:manipulation}
+button.main{background:#8c2f1b;color:#fff;border-color:#8c2f1b}
+button:disabled{opacity:.45;cursor:default}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px}
+.room{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:12px}
+@media(max-width:800px){.room{grid-template-columns:1fr}}
+.hide{display:none!important}
+.t0{color:#c0392b}.t1{color:#1f6fb2}
+canvas{width:100%;background:#cfe3a8;border-radius:10px;touch-action:none;display:block}
+#log{height:160px;overflow:auto;font-size:14px;margin-bottom:8px;overflow-wrap:anywhere}
+#plist div{padding:3px 0}
+.big{font-size:22px;font-weight:700;text-align:center;margin:8px 0}
+.oaq{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.cell{min-height:92px;border:2px solid #8a6a3b;border-radius:8px;background:#e9d5a6;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:2px;font-size:22px;font-weight:700}
+.cell small{font-size:11px;font-weight:400;text-align:center;word-break:break-all;line-height:1.1}
+.cell.quan{grid-row:span 2;border-radius:40px;background:#dfc084}
+.cell .row button{padding:4px 8px;font-size:14px}
+.pull button{flex:1;font-size:28px;padding:30px}
+.picks button{flex:1;font-size:40px}
+.picks button.on{outline:4px solid #8c2f1b}
+</style>
+</head>
+<body>
+<header><b>🏮 Sân Đình</b><span id="who"></span></header>
+<main>
+<section id="login" class="card">
+  <h2>Chơi trò dân gian cùng bạn bè</h2>
+  <form id="fName" class="row"><input id="name" maxlength="16" placeholder="Tên của bạn" required><button class="main">Vào sân</button></form>
+</section>
+
+<section id="lobby" class="hide">
+  <div class="card"><h3>Chơi nhanh</h3><div id="quick" class="grid"></div></div>
+  <div class="card"><h3>Tạo phòng</h3>
+    <div class="row"><input id="rname" maxlength="30" placeholder="Tên phòng"><select id="rgame"></select>
+    <label><input type="checkbox" id="priv"> Phòng kín</label><button class="main" id="create">Tạo</button></div>
+    <div class="row" style="margin-top:8px"><input id="code" maxlength="5" placeholder="Mã phòng"><button id="joinCode">Vào bằng mã</button></div>
+  </div>
+  <div class="card"><h3>Phòng đang mở · <span id="online"></span> người online</h3><div id="rooms"></div></div>
+</section>
+
+<section id="room" class="hide">
+  <div class="card row"><b id="title"></b><span>Mã: <b id="rcode"></b></span><button id="copy">Chép link mời</button><button id="leave">Rời phòng</button></div>
+  <div class="room">
+    <div>
+      <div class="card" id="controls"><div class="row"><select id="sgame"></select><button id="team">Đổi đội</button><button class="main" id="start">Bắt đầu</button><span id="hint"></span></div></div>
+      <div class="card"><div id="status" class="big"></div><div id="stage"></div><p id="help"></p></div>
+    </div>
+    <div>
+      <div class="card"><b>Người trong phòng</b><div id="plist"></div></div>
+      <div class="card"><div id="log"></div><form id="fChat" class="row"><input id="chat" maxlength="200" placeholder="Nhắn gì đó..." style="flex:1;min-width:0"><button>Gửi</button></form></div>
+    </div>
+  </div>
+</section>
+</main>
+<script>
+const GAMES = {
+  keoco:['🪢 Kéo co','2–20 người. Bấm luân phiên ◀ ▶ (hoặc phím ← →) thật nhanh để kéo dây.'],
+  cuopco:['🚩 Cướp cờ','2–16 người. Lấy cờ giữa sân mang về đích đội mình. Bị đối phương chạm khi cầm cờ thì về vạch xuất phát. Đội được 3 điểm trước thắng.'],
+  meo:['🐱 Mèo đuổi chuột','2–16 người. Mèo bắt hết chuột trong 60 giây. Chuột luồn quanh bụi cây để thoát.'],
+  bitmat:['🙈 Bịt mắt bắt dê','2–12 người. Người bắt chỉ thấy quanh mình, thỉnh thoảng dê kêu "be" để lộ vị trí.'],
+  oaq:['🪨 Ô ăn quan','2 người chơi, người khác xem. Chọn ô của mình rồi chọn chiều rải. Quan = 10 điểm, mỗi lượt 45 giây.'],
+  ott:['✊ Oẳn tù tì','2–30 người, đấu loại trực tiếp đến khi còn 1 người.'],
+};
+const $ = id => document.getElementById(id);
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const store = { get(){ try { return JSON.parse(sessionStorage.getItem('sandinh')); } catch { return null; } }, set(v){ try { sessionStorage.setItem('sandinh', JSON.stringify(v)); } catch {} } };
+let me = null, room = null, es = null, state = null, built = '';
+
+for (const [k,[n]] of Object.entries(GAMES)) {
+  $('rgame').add(new Option(n,k)); $('sgame').add(new Option(n,k));
+  const b = el('button', n); b.onclick = () => cmd('quick',{game:k}); $('quick').append(b);
+}
+function show(id){ for (const s of ['login','lobby','room']) $(s).classList.toggle('hide', s!==id); }
+async function post(url, data){ const r = await fetch(url,{method:'POST',body:JSON.stringify(data)}); return { ok:r.ok, status:r.status, data: await r.json() }; }
+async function cmd(type, extra={}){
+  if (!me) return;
+  const r = await post('/send',{...extra,type,id:me.id,token:me.token});
+  if (r.status === 403) logout();
+}
+function logout(){ es && es.close(); me = null; store.set(null); $('who').textContent=''; show('login'); }
+function connect(){
+  es = new EventSource(`/events?id=${me.id}&token=${me.token}`);
+  es.onmessage = e => on(JSON.parse(e.data));
+  const cur = es; // hoãn một chút để việc tải lại trang không xóa phiên
+  es.onerror = () => setTimeout(() => { if (es === cur && cur.readyState === 2) logout(); }, 1000);
+  $('who').textContent = me.name;
+}
+$('name').value = '';
+$('fName').onsubmit = async e => {
+  e.preventDefault();
+  const name = $('name').value.trim(); if (!name) return;
+  const r = await post('/hello',{name});
+  if (!r.ok) return alert(r.data.error);
+  me = {...r.data, name}; store.set(me); connect();
+  const code = new URLSearchParams(location.search).get('room');
+  if (code) es.onopen = () => { es.onopen = null; cmd('join',{code}); };
+};
+
+function on(m){
+  if (m.type==='lobby') { $('online').textContent = m.online; renderRooms(m.rooms); }
+  if (m.type==='left') { room = null; state = null; built=''; $('stage').replaceChildren(); show('lobby'); }
+  if (m.type==='error') alert(m.msg);
+  if (m.type==='room') { if (!room || room.code!==m.code || room.game!==m.game) { state=null; built=''; $('stage').replaceChildren(); $('status').textContent=''; } room = m; show('room'); renderRoom(); }
+  if (m.type==='chatlog') { $('log').replaceChildren(); m.log.forEach(addChat); }
+  if (m.type==='chat') addChat(m);
+  if (m.type==='state' && room && m.game===room.game) { state = m; render(); }
+}
+function addChat(c){ const d = el('div'); d.append(el('b', c.name+': '), c.text); $('log').append(d); $('log').scrollTop = 1e9; }
+function renderRooms(list){
+  $('rooms').replaceChildren(...(list.length ? list.map(r => {
+    const d = el('div', null, 'row'), b = el('button', r.playing ? 'Vào xem' : 'Vào');
+    b.onclick = () => cmd('join',{code:r.code});
+    d.append(b, el('b', r.name), el('span', `${GAMES[r.game][0]} · ${r.count}/${r.max}${r.playing?' · đang chơi':''}`));
+    d.style.marginBottom = '6px'; return d;
+  }) : [el('p','Chưa có phòng nào. Hãy tạo phòng đầu tiên!')]));
+}
+function renderRoom(){
+  const host = room.host === me.id;
+  $('title').textContent = `${room.name} — ${GAMES[room.game][0]}`;
+  $('rcode').textContent = room.code;
+  $('help').textContent = GAMES[room.game][1];
+  $('sgame').value = room.game;
+  $('sgame').disabled = !host || room.playing;
+  $('start').classList.toggle('hide', !host);
+  $('start').disabled = room.playing;
+  $('team').classList.toggle('hide', !room.teams);
+  $('team').disabled = room.playing;
+  $('hint').textContent = room.playing ? 'Đang chơi...' : host ? (room.players.length < room.min ? `Chờ thêm người (cần ${room.min})` : 'Sẵn sàng!') : 'Chờ chủ phòng bắt đầu';
+  $('plist').replaceChildren(...room.players.map(p => el('div',
+    `${p.id===room.host?'👑 ':''}${p.name}${p.id===me.id?' (bạn)':''}${room.teams?(p.team?' · Xanh':' · Đỏ'):''}${p.seat?'':' · xem'}${p.wins?' · 🏆'+p.wins:''}`,
+    room.teams ? 't'+p.team : '')));
+}
+$('create').onclick = () => cmd('create',{name:$('rname').value,game:$('rgame').value,private:$('priv').checked});
+$('joinCode').onclick = () => cmd('join',{code:$('code').value});
+$('leave').onclick = () => cmd('leave');
+$('start').onclick = () => cmd('start');
+$('team').onclick = () => cmd('team');
+$('sgame').onchange = () => cmd('setgame',{game:$('sgame').value});
+$('copy').onclick = async () => {
+  const link = `${location.origin}/?room=${room.code}`;
+  try { await navigator.clipboard.writeText(link); $('copy').textContent='Đã chép ✓'; setTimeout(()=>$('copy').textContent='Chép link mời',1500); }
+  catch { prompt('Link mời:', link); }
+};
+$('fChat').onsubmit = e => { e.preventDefault(); cmd('chat',{text:$('chat').value}); $('chat').value=''; };
+
+// ---------- Hiển thị từng trò ----------
+function render(){
+  const s = state;
+  if (s.game === 'oaq') return renderOaq(s);
+  if (s.game === 'ott') return renderOtt(s);
+  if (built !== s.game) {
+    built = s.game;
+    const c = el('canvas'); c.width = 1000; c.height = s.game==='keoco' ? 320 : 600; c.id='cv';
+    $('stage').replaceChildren(c);
+    if (s.game === 'keoco') {
+      const row = el('div',null,'row pull'); row.style.marginTop='8px';
+      for (const [side,label] of [['L','◀'],['R','▶']]) { const b = el('button',label,'main'); b.onpointerdown = () => cmd('act',{side}); row.append(b); }
+      $('stage').append(row);
+    } else joystick(c);
+  }
+  draw(s);
+}
+function circle(g,x,y,r,color){ g.fillStyle=color; g.beginPath(); g.arc(x,y,r,0,7); g.fill(); }
+function text(g,t,x,y,size=16,color='#2b1a10'){ g.fillStyle=color; g.font=`bold ${size}px system-ui`; g.textAlign='center'; g.textBaseline='middle'; g.fillText(t,x,y); }
+const TEAM = ['#c0392b','#1f6fb2'];
+const R = 18;
+function draw(s){
+  const g = $('cv').getContext('2d');
+  g.clearRect(0,0,1000,600);
+  let title = s.left!=null ? `⏱ ${s.left}s` : '';
+  if (s.game === 'keoco') {
+    const mid = 500 + s.pos*2;
+    g.fillStyle='#fff'; g.fillRect(497,40,6,240);
+    for (const x of [300,700]) { g.fillStyle='#8c2f1b'; g.fillRect(x-3,100,6,120); }
+    g.fillStyle='#9a6b32'; g.fillRect(mid-430,152,860,14);
+    circle(g,mid,159,18,'#f1c40f');
+    for (const t of [0,1]) s.members.filter(a=>a.team===t).forEach((a,i) => {
+      const x = mid + (t?1:-1)*(230 + (i%5)*44), y = 120 + Math.floor(i/5)*80;
+      circle(g,x,y,R,TEAM[t]); text(g,a.name.slice(0,6),x,y+30,13);
+      if (a.id===me.id) text(g,'▼',x,y-30,18);
+    });
+    if (s.wait && !s.over) title = `Chuẩn bị... ${s.wait}`;
+  } else {
+    if (s.game==='cuopco') {
+      BASE.forEach(([x],t) => { circle(g,x,300,70,t?'#1f6fb255':'#c0392b55'); });
+      g.fillStyle='#fff8'; g.fillRect(498,0,4,600);
+      title = `Đỏ ${s.score[0]} – ${s.score[1]} Xanh · ${title}`;
+    }
+    (s.bushes||[]).forEach(b => circle(g,b.x,b.y,b.r,'#5d8c3a'));
+    (s.calls||[]).forEach(c => { g.strokeStyle='#fff'; g.lineWidth=3; g.beginPath(); g.arc(c.x,c.y,32,0,7); g.stroke(); });
+    const mine = s.actors.find(a=>a.id===me.id);
+    if (s.blind && mine) {
+      g.fillStyle='#15120fee'; g.beginPath(); g.rect(0,0,1000,600); g.arc(mine.x,mine.y,s.blind,0,7,true); g.fill();
+      s.calls.forEach(c => text(g,'be!',c.x,c.y,26,'#fff'));
+    }
+    for (const a of s.actors) {
+      g.globalAlpha = a.out ? .25 : a.frozen ? .55 : 1;
+      circle(g,a.x,a.y,R, a.team!=null ? TEAM[a.team] : a.role==='meo'||a.role==='bat' ? '#e67e22' : '#fff');
+      const icon = {meo:'🐱',chuot:'🐭',bat:'🙈',de:'🐐'}[a.role];
+      if (icon) text(g,icon,a.x,a.y,24);
+      if (a.id===me.id) { g.strokeStyle='#f1c40f'; g.lineWidth=5; g.beginPath(); g.arc(a.x,a.y,R+4,0,7); g.stroke(); }
+      text(g,a.name,a.x,a.y-30,15);
+    }
+    g.globalAlpha=1;
+    if (s.flag) text(g,'🚩',s.flag.x+(s.flag.by?16:0),s.flag.y-(s.flag.by?10:0),34);
+    if (mine && mine.role && !s.over) title = `Bạn là ${({meo:'MÈO',chuot:'CHUỘT',bat:'NGƯỜI BẮT',de:'DÊ'})[mine.role]}${mine.out?' (bị bắt)':''} · ${title}`;
+  }
+  $('status').textContent = s.over ? '🎉 '+s.result : title;
+}
+const BASE = [[60],[940]];
+
+function renderOaq(s){
+  built='oaq';
+  const mySide = s.seats.findIndex(x=>x.id===me.id), view = mySide===1 ? 1 : 0;
+  $('status').textContent = s.over ? '🎉 '+s.result : mySide===s.turn ? `Lượt của bạn (${s.secs}s)` : `Lượt của ${s.seats[s.turn].name} (${s.secs}s)`;
+  const bottom = view ? [6,7,8,9,10] : [0,1,2,3,4];
+  const top = view ? [4,3,2,1,0] : [10,9,8,7,6];
+  const left = view ? 5 : 11, right = view ? 11 : 5;
+  const stones = i => el('small', '●'.repeat(Math.min(s.board[i],12)));
+  const cell = (i, col, row) => {
+    const quan = i===5||i===11, d = el('div',null,'cell'+(quan?' quan':''));
+    d.style.gridColumn = col; if (!quan) d.style.gridRow = row; else d.style.gridRow='1 / 3';
+    if (quan && s.quan[i]) d.append(el('small','QUAN'));
+    d.append(el('div', s.board[i]), stones(i));
+    if (!s.over && mySide===s.turn && bottom.includes(i) && row===2 && s.board[i]) {
+      const r = el('div',null,'row'); r.style.cssText='gap:2px;justify-content:center';
+      // hàng dưới: sang phải là chiều +1 theo số thứ tự ô
+      for (const [label,dir] of [['◀',-1],['▶',1]]) { const b = el('button',label); b.onclick=()=>cmd('act',{cell:i,dir}); r.append(b); }
+      d.append(r);
+    }
+    return d;
+  };
+  const grid = el('div',null,'oaq');
+  grid.append(cell(left,1,1), cell(right,7,1), ...top.map((i,k)=>cell(i,k+2,1)), ...bottom.map((i,k)=>cell(i,k+2,2)));
+  const other = 1-view;
+  $('stage').replaceChildren(el('p',`${s.seats[other].name}: ${s.score[other]} điểm`), grid, el('p',`${s.seats[view].name}: ${s.score[view]} điểm`), el('p',s.log));
+}
+const HAND = {keo:'✌️',bua:'✊',bao:'✋'};
+function renderOtt(s){
+  built='ott';
+  const alive = s.alive.includes(me.id);
+  $('status').textContent = s.over ? '🎉 '+s.result : `Vòng ${s.round} · còn ${s.alive.length} người · ${s.secs}s`;
+  const row = el('div',null,'row picks');
+  for (const [k,icon] of Object.entries(HAND)) { const b = el('button',icon,s.mine===k?'on':''); b.disabled = !alive||s.over; b.onpointerdown=()=>cmd('act',{pick:k}); row.append(b); }
+  const out = [row, el('p', s.over ? '' : alive ? `${s.ready}/${s.alive.length} đã ra tay` : 'Bạn đang xem')];
+  if (s.last) out.push(el('p','Vòng trước: '+s.last.map(x=>`${x.name} ${x.pick?HAND[x.pick]:'⏳'}`).join(' · ')));
+  $('stage').replaceChildren(...out);
+}
+
+// ---------- Điều khiển ----------
+const keys = new Set(); let touch = null, lastInput = '0,0';
+const typing = () => ['INPUT','SELECT'].includes(document.activeElement?.tagName);
+function sendInput(){
+  let x = 0, y = 0;
+  if (touch) [x,y] = touch;
+  else {
+    if (keys.has('arrowleft')||keys.has('a')) x--;
+    if (keys.has('arrowright')||keys.has('d')) x++;
+    if (keys.has('arrowup')||keys.has('w')) y--;
+    if (keys.has('arrowdown')||keys.has('s')) y++;
+  }
+  const k = `${x.toFixed(1)},${y.toFixed(1)}`;
+  if (k!==lastInput && room) { lastInput = k; cmd('input',{x:+x.toFixed(1),y:+y.toFixed(1)}); }
+}
+addEventListener('keydown', e => {
+  if (!room || typing()) return;
+  const k = e.key.toLowerCase();
+  if (k.startsWith('arrow')) e.preventDefault();
+  if (state?.game==='keoco') { if (!e.repeat && (k==='arrowleft'||k==='arrowright')) cmd('act',{side:k==='arrowleft'?'L':'R'}); return; }
+  keys.add(k); sendInput();
+});
+addEventListener('keyup', e => { keys.delete(e.key.toLowerCase()); sendInput(); });
+addEventListener('blur', () => { keys.clear(); touch=null; sendInput(); });
+setInterval(sendInput, 100);
+function joystick(c){ // chạm và kéo trên sân để chạy
+  let o = null;
+  c.onpointerdown = e => { o = [e.clientX,e.clientY]; c.setPointerCapture(e.pointerId); };
+  c.onpointermove = e => { if (!o) return; const dx=(e.clientX-o[0])/40, dy=(e.clientY-o[1])/40, l=Math.max(1,Math.hypot(dx,dy)); touch=[dx/l,dy/l]; };
+  c.onpointerup = c.onpointercancel = () => { o = null; touch = null; sendInput(); };
+}
+
+me = store.get();
+if (me) connect();
+</script>
+</body>
+</html>
